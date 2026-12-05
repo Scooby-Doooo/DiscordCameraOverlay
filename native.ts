@@ -31,6 +31,7 @@ let hideFromCapture = false;
 /** Gap kept between the window and the screen edges it snaps to */
 let margin = 8;
 let pendingBounds: Rectangle | null = null;
+let interactiveNow = false;
 
 function emit(method: string, ...args: unknown[]) {
     if (!discord || discord.isDestroyed()) return;
@@ -168,6 +169,7 @@ function onWindowCreated(_: unknown, w: BrowserWindow) {
     w.setSkipTaskbar(true);
     w.setAlwaysOnTop(true, "screen-saver");
     w.setIgnoreMouseEvents(true, { forward: true });
+    interactiveNow = false;
     // Keeps the overlay out of screen shares and recordings (WDA_EXCLUDEFROMCAPTURE on Windows)
     w.setContentProtection(hideFromCapture);
     // Chromium can mark this window hidden (occlusion) while it's on screen; Discord then stops receiving video
@@ -279,6 +281,7 @@ export function isHidden() {
 }
 
 export function setInteractive(_: IpcMainInvokeEvent, interactive: boolean) {
+    interactiveNow = interactive;
     if (!win) return;
     win.setIgnoreMouseEvents(!interactive, { forward: true });
     // Electron 44 keeps dropping clicks after un-ignoring until the window is resized; a 1px nudge refreshes it
@@ -294,8 +297,12 @@ export function setShape(_: IpcMainInvokeEvent, newAspect: number, width?: numbe
     aspect = newAspect;
     if (!win) return null;
     const b = win.getBounds();
-    const next = resizeAnchored(b, width ?? b.width, nearestCorner(b));
+    // Without a width the window keeps its area, so a phone camera held upright doesn't stretch to the screen's full height
+    const next = resizeAnchored(b, width ?? Math.sqrt(b.width * b.height * newAspect), nearestCorner(b));
     setBounds(next);
+    // Growing an interactive window leaves its old area as the only clickable part (cropping widens it).
+    // Refreshed once the new size is painted: nudging right after the resize leaves the transparent window blank and click-through
+    if (interactiveNow) setTimeout(() => interactiveNow && setInteractive(_, true), 150);
     return next;
 }
 
@@ -321,7 +328,11 @@ export function resizeTo(_: IpcMainInvokeEvent) {
     const { corner, bounds: b } = resizeAnchor;
     const c = screen.getCursorScreenPoint();
     const fixedX = corner[1] === "l" ? b.x : b.x + b.width;
-    const width = Math.max(MIN_WIDTH, Math.abs(c.x - fixedX));
+    const fixedY = corner[0] === "t" ? b.y : b.y + b.height;
+    // Follows whichever axis the cursor moved more on: a tall window is mostly resized up and down
+    const fromX = Math.abs(c.x - fixedX);
+    const fromY = Math.abs(c.y - fixedY) * aspect;
+    const width = Math.max(MIN_WIDTH, Math.abs(fromX - b.width) > Math.abs(fromY - b.width) ? fromX : fromY);
     setBounds(resizeAnchored(b, width, corner));
 }
 
