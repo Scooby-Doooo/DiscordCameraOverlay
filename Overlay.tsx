@@ -9,7 +9,7 @@ import { classes } from "@utils/misc";
 import { findByCodeLazy, findByPropsLazy, findStoreLazy } from "@webpack";
 import { MediaEngineStore, React, useEffect, useRef, useState, useStateFromStores, UserStore, VoiceStateStore } from "@webpack/common";
 
-import { findFace } from "./faceFollow";
+import { findFaces } from "./faceFollow";
 import { Crop, FULL_FRAME, Native, settings } from "./settings";
 import { css } from "./styles";
 
@@ -37,6 +37,8 @@ const logger = new Logger("CameraOverlay");
 const MIN_CROP = 0.1;
 /** Moves smaller than this share of the shown region are left alone, so the picture doesn't wobble */
 const FOLLOW_DEAD_ZONE = 0.1;
+/** A face within this many shown regions of the current view is the same person moving; farther away the view only jumps once the face is seen there twice in a row */
+const FOLLOW_NEAR = 0.5;
 // Corners only: edge handles would end up under the button bar
 const CROP_HANDLES = ["nw", "ne", "sw", "se"];
 
@@ -145,33 +147,69 @@ export function Overlay({ userId, streamId, win }: { userId: string; streamId: s
     const crop = crops[userId] ?? FULL_FRAME;
     const shown = displayRegion(crop, video.w, video.h, circle);
     const following = followFace && !cropping && !isFullFrame(shown);
-    const region = cropping ? FULL_FRAME : following && follow ? { ...shown, ...follow } : shown;
+    const region = cropping ? FULL_FRAME : following && follow
+        ? { ...shown, x: clamp(follow.x, 0, 1 - shown.w), y: clamp(follow.y, 0, 1 - shown.h) }
+        : shown;
     const aspect = (video.w * region.w) / (video.h * region.h);
 
+    // Read by the timer, so a re-render with the same crop doesn't restart it and snap the picture back
+    const shownRef = useRef(shown);
+    shownRef.current = shown;
+    const followRef = useRef(follow);
+    followRef.current = follow;
+
     useEffect(() => {
-        setFollow(null);
-        if (!following) return;
+        if (!following) return setFollow(null);
         let live = true;
-        const tick = () => findFace(videoRef.current!).then(face => {
-            if (!live || !face) return;
-            const x = clamp(face.x - shown.w / 2, 0, 1 - shown.w);
-            // Face a bit above the middle, leaving room for the shoulders
-            const y = clamp(face.y - shown.h * 0.4, 0, 1 - shown.h);
-            setFollow(f => {
-                const cur = f ?? shown;
-                const small = Math.abs(x - cur.x) < shown.w * FOLLOW_DEAD_ZONE && Math.abs(y - cur.y) < shown.h * FOLLOW_DEAD_ZONE;
-                return small ? f : { x, y };
+        /** Where a far-away face was seen last time: a photo on the wall or a missed check mustn't drag the view off the person */
+        let pending: { x: number; y: number; } | null = null;
+        const tick = async () => {
+            const v = videoRef.current!;
+            const s = shownRef.current;
+            const cur = followRef.current ?? s;
+            // Look around the current view first, where the person's face is big enough for the detector
+            const around = {
+                w: Math.min(1, s.w * 2),
+                h: Math.min(1, s.h * 2),
+                x: clamp(cur.x - s.w / 2, 0, 1 - Math.min(1, s.w * 2)),
+                y: clamp(cur.y - s.h / 2, 0, 1 - Math.min(1, s.h * 2))
+            };
+            let faces = await findFaces(v, around);
+            if (!faces.length) faces = await findFaces(v);
+            if (!live || !faces.length) return;
+
+            const place = (f: { x: number; y: number; }) => ({
+                x: clamp(f.x - s.w / 2, 0, 1 - s.w),
+                // Face a bit above the middle, leaving room for the shoulders
+                y: clamp(f.y - s.h * 0.4, 0, 1 - s.h)
             });
-        }).catch(e => logger.error("Face detection failed", e));
+            const dist = (a: { x: number; y: number; }, b: { x: number; y: number; }) =>
+                Math.max(Math.abs(a.x - b.x) / s.w, Math.abs(a.y - b.y) / s.h);
+
+            const spots = faces.map(place);
+            const nearest = spots.reduce((a, b) => dist(b, cur) < dist(a, cur) ? b : a);
+            let next = nearest;
+            if (dist(nearest, cur) >= FOLLOW_NEAR) {
+                const biggest = place(faces.reduce((a, b) => b.size > a.size ? b : a));
+                const confirmed = pending && dist(biggest, pending) < FOLLOW_DEAD_ZONE * 2;
+                pending = confirmed ? null : biggest;
+                if (!confirmed) return;
+                next = biggest;
+            } else {
+                pending = null;
+            }
+            if (dist(next, cur) >= FOLLOW_DEAD_ZONE) setFollow(next);
+        };
+        const run = () => { tick().catch(e => logger.error("Face detection failed", e)); };
         // The first frame takes a moment to arrive
-        const first = setTimeout(tick, 1000);
-        const timer = setInterval(tick, followInterval * 1000);
+        const first = setTimeout(run, 1000);
+        const timer = setInterval(run, followInterval * 1000);
         return () => {
             live = false;
             clearTimeout(first);
             clearInterval(timer);
         };
-    }, [following, followInterval, shown.x, shown.y, shown.w, shown.h]);
+    }, [following, followInterval]);
 
     // Show where to grab the window for a moment when it first appears
     useEffect(() => {

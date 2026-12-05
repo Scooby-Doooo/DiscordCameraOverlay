@@ -29,16 +29,31 @@ function getDetector() {
     });
 }
 
-/** Centre of the biggest face in the video, as fractions of the frame; null when there's none */
-export async function findFace(video: HTMLVideoElement) {
-    if (!video.videoWidth) return null;
+export interface Face {
+    /** Centre, as fractions of the whole frame */
+    x: number;
+    y: number;
+    /** Box area, as a share of the whole frame */
+    size: number;
+}
+
+/**
+ * Faces in the video, or in just one part of it given as fractions of the frame.
+ * The model shrinks its input to 128×128, so a face across the room only gets detected reliably in a close-up.
+ */
+export async function findFaces(video: HTMLVideoElement, area = { x: 0, y: 0, w: 1, h: 1 }): Promise<Face[]> {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw) return [];
     const d = await getDetector();
-    const w = FRAME_WIDTH, h = Math.round(FRAME_WIDTH * video.videoHeight / video.videoWidth);
-    const frame = await createImageBitmap(video, { resizeWidth: w, resizeHeight: h });
+    const sw = area.w * vw, sh = area.h * vh;
+    const w = FRAME_WIDTH, h = Math.round(FRAME_WIDTH * sh / sw);
+    const frame = await createImageBitmap(video, area.x * vw, area.y * vh, sw, sh, { resizeWidth: w, resizeHeight: h });
     try {
-        const boxes = d.detect(frame).detections.flatMap(x => x.boundingBox ?? []);
-        const box = boxes.sort((a, b) => b.width * b.height - a.width * a.height)[0];
-        return box ? { x: (box.originX + box.width / 2) / w, y: (box.originY + box.height / 2) / h } : null;
+        return d.detect(frame).detections.flatMap(({ boundingBox: b }) => b ? [{
+            x: area.x + (b.originX + b.width / 2) / w * area.w,
+            y: area.y + (b.originY + b.height / 2) / h * area.h,
+            size: b.width / w * area.w * (b.height / h) * area.h
+        }] : []);
     } finally {
         frame.close();
     }
