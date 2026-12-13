@@ -5,36 +5,43 @@
  */
 
 import ErrorBoundary from "@components/ErrorBoundary";
+import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { findStoreLazy } from "@webpack";
 import { PopoutActions, PopoutWindowStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, VoiceStateStore } from "@webpack/common";
 
-import { Overlay, overlayEvents } from "./Overlay";
-import { applyHotkeys, FULL_FRAME, Native, settings } from "./settings";
+import type { Layout, Mode } from "./native";
+import { Overlay, setMode } from "./Overlay";
+import { applyHotkeys, Native, settings } from "./settings";
 
-// Keep in sync with native.ts, which recognises the window by this frame name.
-// The call tile popout prefix makes Discord count the window as a visible call view: otherwise it stops
-// receiving video 30s after its own window is hidden (WindowVisibilityVideoManager)
-const WINDOW_KEY = "DISCORD_CALL_TILE_POPOUT_CAMERA_OVERLAY";
+// Discord only opens popouts named DISCORD_*; native.ts recognises the window by this name
+const WINDOW_KEY = "DISCORD_CAMERA_OVERLAY";
 
+const logger = new Logger("CameraOverlay");
 const VideoStreamStore = findStoreLazy("VideoStreamStore");
 const SpeakingStore = findStoreLazy("SpeakingStore");
+
+/** How long someone else has to keep talking before the overlay switches to them */
+const SWITCH_DELAY = 1500;
+/** A window that failed to open isn't retried sooner than this */
+const REOPEN_DELAY = 3000;
 
 interface Target {
     userId: string;
     streamId: string;
 }
 
-/** How long someone else has to keep talking before the overlay switches to them */
-const SWITCH_DELAY = 1500;
-
 let current: Target | null = null;
-let opening = false;
 /** Who started talking while the shown person was silent, and when */
 let pending: { userId: string; since: number; } | null = null;
 let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+let lastOpen = 0;
+const targetListeners = new Set<() => void>();
 
-/** Whose camera to show: the other person in a 1:1 call, otherwise whoever with a camera spoke last */
+/** Discord's WindowVisibilityVideoManager, which stops incoming video 30s after all its windows are hidden */
+let videoManager: { update(): void; } | null = null;
+
+/** Whose camera to show: whoever with a camera spoke last, staying on them through short remarks of others */
 function pickTarget(): Target | null {
     const channelId = SelectedChannelStore.getVoiceChannelId();
     if (!channelId) return null;
@@ -43,7 +50,8 @@ function pickTarget(): Target | null {
         .filter(s => s.userId !== me && s.selfVideo && VideoStreamStore.getStreamId(s.userId))
         .map(s => s.userId);
     if (!withVideo.length) return null;
-    const target = (userId: string) => ({ userId, streamId: VideoStreamStore.getStreamId(userId) });
+
+    const target = (userId: string): Target => ({ userId, streamId: VideoStreamStore.getStreamId(userId) });
     const speaker = withVideo.find(id => SpeakingStore.isSpeaking(id));
 
     if (!current || !withVideo.includes(current.userId)) {
@@ -54,16 +62,16 @@ function pickTarget(): Target | null {
         pending = null;
         return target(current.userId);
     }
+    if (!speaker) return target(current.userId);
 
     const now = Date.now();
     // A stale entry from an earlier short remark starts over
-    if (speaker && (speaker !== pending?.userId || now - pending.since > SWITCH_DELAY * 3)) {
+    if (speaker !== pending?.userId || now - pending.since > SWITCH_DELAY * 3) {
         pending = { userId: speaker, since: now };
         clearTimeout(pendingTimer);
         pendingTimer = setTimeout(update, SWITCH_DELAY);
     }
-    // Only switch to someone still talking after the delay, so a short "yeah" doesn't move the window
-    if (pending && speaker === pending.userId && now - pending.since >= SWITCH_DELAY) {
+    if (now - pending.since >= SWITCH_DELAY) {
         pending = null;
         return target(speaker);
     }
@@ -74,17 +82,16 @@ function OverlayRoot() {
     const [target, setTarget] = useState(current);
     useEffect(() => {
         const onTarget = () => setTarget(current);
-        overlayEvents.addEventListener("target", onTarget);
-        return () => overlayEvents.removeEventListener("target", onTarget);
+        targetListeners.add(onTarget);
+        onTarget();
+        return () => void targetListeners.delete(onTarget);
     }, []);
-    const win = PopoutWindowStore.getWindow(WINDOW_KEY);
-    if (!target || !win) return null;
-    return <Overlay key={target.userId} userId={target.userId} streamId={target.streamId} win={win} />;
+    return target && <Overlay key={target.userId} userId={target.userId} streamId={target.streamId} />;
 }
 
 /**
- * Discord copies every stylesheet it lazy-loads (settings, profiles, menus) into each popout, and restyling
- * this window stalls the main one for seconds. It only needs its inline css, so it gets none of them
+ * Discord copies every stylesheet it loads into each popout, and restyling this window stalls the main one.
+ * It only needs its inline css, so it gets none of them
  */
 function blockStylesheets(win: Window) {
     const { head } = win.document;
@@ -96,45 +103,49 @@ function blockStylesheets(win: Window) {
     };
 }
 
-async function openOverlay(target: Target) {
-    opening = true;
-    try {
-        const crop = settings.store.crops[target.userId] ?? FULL_FRAME;
-        const { bounds } = settings.store;
-        // Settings values are proxies, which IPC can't clone
-        await Native.prepare(bounds && { ...bounds }, (16 * crop.w) / (9 * crop.h));
-        // Discord calls this once, right after copying its current stylesheets in
-        PopoutActions.open(WINDOW_KEY, key => {
-            blockStylesheets(PopoutWindowStore.getWindow(key)!);
-            return <ErrorBoundary noop><OverlayRoot /></ErrorBoundary>;
-        }, {
-            defaultWidth: 320,
-            defaultHeight: 180,
-            defaultAlwaysOnTop: true,
-            frame: false,
-            transparent: true,
-            resizable: false,
-            skipTaskbar: true,
-            hasShadow: false,
-            backgroundColor: "#00000000"
-        });
-    } finally {
-        opening = false;
-    }
+function refreshVideoManager() {
+    // The window's open state settles after the open/close action returns
+    setTimeout(() => videoManager?.update(), 100);
+}
+
+function openWindow() {
+    if (Date.now() - lastOpen < REOPEN_DELAY) return;
+    lastOpen = Date.now();
+    setMode("idle");
+    // focusable isn't in Discord's typings, but its main process passes it on to the window
+    const features = {
+        defaultWidth: 320,
+        defaultHeight: 180,
+        defaultAlwaysOnTop: true,
+        alwaysOnTop: true,
+        frame: false,
+        resizable: false,
+        skipTaskbar: true,
+        hasShadow: false,
+        backgroundColor: "#000000",
+        focusable: false
+    };
+    PopoutActions.open(WINDOW_KEY, key => {
+        blockStylesheets(PopoutWindowStore.getWindow(key)!);
+        return <ErrorBoundary noop><OverlayRoot /></ErrorBoundary>;
+    }, features);
+    refreshVideoManager();
+}
+
+function closeWindow() {
+    PopoutActions.close(WINDOW_KEY);
+    refreshVideoManager();
 }
 
 function update() {
     const next = pickTarget();
-    const open = PopoutWindowStore.getWindowOpen(WINDOW_KEY);
-    const same = next?.userId === current?.userId && next?.streamId === current?.streamId;
-    if (same && (open || !next)) return;
-    current = next;
-    overlayEvents.dispatchEvent(new Event("target"));
-    if (!next) {
-        if (open) PopoutActions.close(WINDOW_KEY);
-    } else if (!open && !opening) {
-        openOverlay(next);
+    if (next?.userId !== current?.userId || next?.streamId !== current?.streamId) {
+        current = next;
+        targetListeners.forEach(l => l());
     }
+    const open = PopoutWindowStore.getWindowOpen(WINDOW_KEY);
+    if (next && !open) openWindow();
+    else if (!next && open) closeWindow();
 }
 
 // A function: the common stores are only assigned once Discord's webpack has loaded
@@ -146,9 +157,37 @@ export default definePlugin({
     authors: [{ name: "dimav", id: 0n }],
     settings,
 
+    patches: [
+        {
+            find: '"WindowVisibilityVideoManager"',
+            replacement: [
+                {
+                    match: /constructor\(\)\{super\(\),(?=\i\.\i\.subscribe\("WINDOW_VISIBILITY_CHANGE")/,
+                    replace: "$&$self.setVideoManager(this),"
+                },
+                {
+                    // Counts the overlay as a visible call window, so the camera keeps playing while Discord is minimised
+                    match: /function \i\(\)\{return (?=\i\.\i\.isVisible\(\)\|\|\i\.\i\.getWindowVisible)/,
+                    replace: "$&$self.keepsVideo()||"
+                }
+            ]
+        }
+    ],
+
+    setVideoManager(manager: { update(): void; }) {
+        videoManager = manager;
+    },
+
+    keepsVideo() {
+        return PopoutWindowStore?.getWindowOpen(WINDOW_KEY) ?? false;
+    },
+
     async start() {
+        const { hoverOpacity, hideWhenDiscordFocused, layout } = settings.store;
         await Native.init();
-        await Native.setOptions({ hideWhenDiscordFocused: settings.store.hideWhenDiscordFocused, hideFromCapture: settings.store.hideFromScreenShare, edgeMargin: Math.round(settings.store.edgeMargin) });
+        await Native.setOptions({ hoverOpacity, hideWhenDiscordFocused });
+        // Settings values are proxies, which IPC can't clone
+        await Native.setLayout(layout && JSON.parse(JSON.stringify(layout)));
         await applyHotkeys();
         for (const store of watchedStores()) store.addChangeListener(update);
         update();
@@ -156,25 +195,29 @@ export default definePlugin({
 
     stop() {
         for (const store of watchedStores()) store.removeChangeListener(update);
+        clearTimeout(pendingTimer);
         current = null;
         pending = null;
-        clearTimeout(pendingTimer);
-        PopoutActions.close(WINDOW_KEY);
+        lastOpen = 0;
+        closeWindow();
         Native.dispose();
     },
 
     // Called from native.ts
-    onHover(inside: boolean, x: number, y: number) {
-        overlayEvents.dispatchEvent(new CustomEvent("hover", { detail: { inside, x, y } }));
+    onMode(next: Mode) {
+        setMode(next);
     },
-    onEditHotkey() {
-        overlayEvents.dispatchEvent(new Event("edit"));
+
+    onLayout(layout: Layout) {
+        settings.store.layout = layout;
     },
+
     onHiddenChanged(hidden: boolean) {
         const { toggleHotkey } = settings.store;
         if (hidden) showToast({ text: toggleHotkey ? `Camera hidden. ${toggleHotkey} brings it back` : "Camera hidden until the next call" });
     },
-    onBoundsChanged(bounds: typeof settings.store.bounds) {
-        if (bounds) settings.store.bounds = bounds;
+
+    onNativeError(text: string) {
+        logger.error("Main process:", text);
     }
 });
