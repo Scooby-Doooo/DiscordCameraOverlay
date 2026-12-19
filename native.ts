@@ -14,8 +14,8 @@ const DEFAULT_SIZE = 240;
 const MIN_SIZE = 80;
 /** The window never takes more than this share of the screen's width or height */
 const MAX_SHARE = 0.45;
-/** Gap to a screen edge the window snaps to */
-const MARGIN = 12;
+/** Gap to a screen edge the window snaps to: right into the corner */
+const MARGIN = 0;
 /** A window dropped closer than this to an edge sticks to it */
 const SNAP_DISTANCE = 40;
 const POLL_MS = 33;
@@ -313,7 +313,9 @@ export function setGrip(_: unknown, rect: typeof grip) {
 
 /** The saved layout, before the window opens */
 export function setLayout(_: unknown, l: Layout | null) {
-    layout = l ?? DEFAULT_LAYOUT;
+    // Gaps this small only come from snapping, which used to leave a margin
+    const snap = (gap: number) => gap < SNAP_DISTANCE ? MARGIN : gap;
+    layout = l ? { ...l, dx: snap(l.dx), dy: snap(l.dy) } : DEFAULT_LAYOUT;
     place();
 }
 
