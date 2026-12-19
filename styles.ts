@@ -26,19 +26,23 @@ html, body { margin: 0; background: #000; overflow: hidden; }
 
 .co-grab { cursor: grab; }
 .co-grab.co-moving { cursor: grabbing; }
-.co-grab::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .75);
-}
 
-.co-handle {
-    position: absolute; z-index: 1; width: 14px; height: 14px; border-radius: 3px;
-    background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5);
+/* Viewfinder corners, set in from the edge: the window sits right in the corner of the screen. The whole square takes the mouse, only the bracket shows */
+.co-handle { position: absolute; z-index: 1; width: min(28px, 40%); height: min(28px, 40%); }
+.co-handle::before {
+    content: ""; position: absolute; box-sizing: border-box; width: min(12px, 12vw); height: min(12px, 12vw);
+    border: 0 solid #fff; opacity: .85; filter: drop-shadow(0 0 .75px #000) drop-shadow(0 0 2px rgba(0, 0, 0, .6));
+    transition: width .15s ease-out, height .15s ease-out, opacity .15s ease-out;
 }
+.co-handle:hover::before, .co-handle:active::before { width: min(17px, 16vw); height: min(17px, 16vw); opacity: 1; }
 .co-handle.tl { top: 0; left: 0; cursor: nwse-resize; }
 .co-handle.tr { top: 0; right: 0; cursor: nesw-resize; }
 .co-handle.bl { bottom: 0; left: 0; cursor: nesw-resize; }
 .co-handle.br { bottom: 0; right: 0; cursor: nwse-resize; }
+.co-handle.tl::before { top: 7px; left: 7px; border-width: 2.5px 0 0 2.5px; border-top-left-radius: 5px; }
+.co-handle.tr::before { top: 7px; right: 7px; border-width: 2.5px 2.5px 0 0; border-top-right-radius: 5px; }
+.co-handle.bl::before { bottom: 7px; left: 7px; border-width: 0 0 2.5px 2.5px; border-bottom-left-radius: 5px; }
+.co-handle.br::before { bottom: 7px; right: 7px; border-width: 0 2.5px 2.5px 0; border-bottom-right-radius: 5px; }
 
 .co-ring {
     position: absolute; inset: 0; pointer-events: none; opacity: 0;
@@ -54,29 +58,25 @@ html, body { margin: 0; background: #000; overflow: hidden; }
 }
 .co-muted svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 
+/* Buttons shrink with the window, so the bar stays between the corners */
 .co-bar {
     position: absolute; z-index: 2; left: 50%; bottom: 8px; transform: translateX(-50%);
-    display: flex; gap: 2px; padding: 4px; border-radius: 999px;
+    display: flex; gap: min(2px, 1vw); padding: min(4px, 2vw); border-radius: 999px;
     background: rgba(17, 18, 20, .8); cursor: default;
 }
 .co-btn {
-    width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
+    width: clamp(12px, (100vw - 70px) / 4, 28px); aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%;
     display: grid; place-items: center; color: #fff; background: transparent; cursor: pointer;
 }
 .co-btn:hover { background: rgba(255, 255, 255, .16); }
 .co-btn.off { color: #f23f43; }
-.co-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.co-btn svg { width: 58%; height: 58%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .co-crop {
     position: absolute; z-index: 1; cursor: move;
     box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55);
-    outline: 1.5px solid rgba(255, 255, 255, .95);
+    outline: 1px solid rgba(255, 255, 255, .7); outline-offset: -1px;
 }
-.co-crop i { position: absolute; width: 12px; height: 12px; background: #fff; border-radius: 3px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
-.co-crop i[data-h="nw"] { top: 2px; left: 2px; cursor: nwse-resize; }
-.co-crop i[data-h="ne"] { top: 2px; right: 2px; cursor: nesw-resize; }
-.co-crop i[data-h="sw"] { bottom: 2px; left: 2px; cursor: nesw-resize; }
-.co-crop i[data-h="se"] { bottom: 2px; right: 2px; cursor: nwse-resize; }
 .co-cropping { cursor: default; }
 
 /* Own camera, mirrored like Discord's own preview */

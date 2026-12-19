@@ -28,7 +28,6 @@ const INTRO_MS = 3000;
 const GRIP_SLACK = 8;
 /** Smallest crop, as a share of the frame on each axis */
 const MIN_CROP = 0.1;
-const CROP_HANDLES = ["nw", "ne", "sw", "se"];
 /** Moves smaller than this share of the shown region are left alone, so the picture doesn't wobble */
 const FOLLOW_DEAD_ZONE = 0.1;
 /** A face within this many shown regions of the current view is the same person moving; farther away the view only jumps once the face is seen there twice in a row */
@@ -45,10 +44,10 @@ const isFullFrame = (c: Crop) => c.x <= 0.001 && c.y <= 0.001 && c.w >= 0.999 &&
 function adjustCrop(c: Crop, handle: string, dx: number, dy: number): Crop {
     if (handle === "move") return { ...c, x: clamp(c.x + dx, 0, 1 - c.w), y: clamp(c.y + dy, 0, 1 - c.h) };
     let l = c.x, t = c.y, r = c.x + c.w, b = c.y + c.h;
-    if (handle.includes("w")) l = clamp(l + dx, 0, r - MIN_CROP);
-    if (handle.includes("e")) r = clamp(r + dx, l + MIN_CROP, 1);
-    if (handle.includes("n")) t = clamp(t + dy, 0, b - MIN_CROP);
-    if (handle.includes("s")) b = clamp(b + dy, t + MIN_CROP, 1);
+    if (handle.includes("l")) l = clamp(l + dx, 0, r - MIN_CROP);
+    if (handle.includes("r")) r = clamp(r + dx, l + MIN_CROP, 1);
+    if (handle.includes("t")) t = clamp(t + dy, 0, b - MIN_CROP);
+    if (handle.includes("b")) b = clamp(b + dy, t + MIN_CROP, 1);
     return { x: l, y: t, w: r - l, h: b - t };
 }
 
@@ -379,7 +378,7 @@ export function Overlay({ userId, streamId }: { userId: string; streamId: string
                     style={{ left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.w * 100}%`, height: `${draft.h * 100}%` }}
                     {...cropHandlers}
                 >
-                    {CROP_HANDLES.map(h => <i key={h} data-h={h} />)}
+                    {CORNERS.map(c => <div key={c} className={`co-handle ${c}`} data-h={c} />)}
                 </div>
             )}
             {selfStreamId && !cropping && (
