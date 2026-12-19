@@ -50,10 +50,16 @@ jobs:
                   # The plugin's tsconfig points at a sibling Equicord checkout and would hide Equicord's path aliases
                   rm src/userplugins/cameraOverlay.desktop/tsconfig.json
 
-                  # The updater lists changes via compare/<hash>...HEAD on this repo, which has no Equicord commits
+                  # The updater finds new versions via compare/<hash>...HEAD, but this repo has no Equicord commits.
+                  # Compare the hash in the release name instead; the greps stop the build if Equicord changes this code
                   f=src/main/updater/http.ts
-                  grep -q 'if (!isOutdated) return \[\];' $f
-                  sed -i 's|if (!isOutdated) return \[\];|&\n    return [{ hash: "build", author: "CameraOverlay", message: "New Equicord + CameraOverlay build" }];|' $f
+                  grep -q 'const data = await githubGet(`/compare/' $f
+                  grep -q 'const { ahead_by } = await githubGet(`/compare/' $f
+                  grep -q 'if (!ahead_by)' $f
+                  sed -i \
+                      -e 's|const data = await githubGet(`/compare/|if (!await fetchUpdate()) return [];\n    return [{ hash: "build", author: "CameraOverlay", message: "New Equicord + CameraOverlay build" }];\n\n    &|' \
+                      -e 's|const { ahead_by } = await githubGet(.*|const { name } = await githubGet("/releases/latest");|' \
+                      -e 's|if (!ahead_by)|if (name.endsWith(` ${gitHash}`))|' $f
 
             - name: Set up pnpm
               if: steps.version.outputs.skip != 'true'
