@@ -33,6 +33,8 @@ const CROP_HANDLES = ["nw", "ne", "sw", "se"];
 const FOLLOW_DEAD_ZONE = 0.1;
 /** A face within this many shown regions of the current view is the same person moving; farther away the view only jumps once the face is seen there twice in a row */
 const FOLLOW_NEAR = 0.5;
+/** Size change per scrolled pixel: a mouse wheel notch (100px) is 8%, a touchpad's small steps change it gently */
+const WHEEL_RATE = 0.0008;
 
 const logger = new Logger("CameraOverlay");
 
@@ -307,6 +309,13 @@ export function Overlay({ userId, streamId }: { userId: string; streamId: string
         Native.endGesture();
     }
 
+    function onWheel(e: React.WheelEvent) {
+        if (!grab || cropping || gesture.current) return;
+        // In pixels whatever the device reports in
+        const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+        Native.scaleBy(Math.exp(-clamp(px, -200, 200) * WHEEL_RATE));
+    }
+
     function applyCrop(result: Crop) {
         setDraft(null);
         // A plain copy: the crops read from settings are proxies, and saving them would fail to clone over IPC
@@ -347,7 +356,7 @@ export function Overlay({ userId, streamId }: { userId: string; streamId: string
             onPointerDown={e => begin(e, () => Native.beginDrag())}
             onPointerUp={end}
             onLostPointerCapture={end}
-            onWheel={e => grab && !cropping && !gesture.current && Native.scaleBy(e.deltaY < 0 ? 1.1 : 1 / 1.1)}
+            onWheel={onWheel}
         >
             <style>{css}</style>
             <video
