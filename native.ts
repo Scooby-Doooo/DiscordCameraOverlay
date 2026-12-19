@@ -19,6 +19,11 @@ const MARGIN = 0;
 /** A window dropped closer than this to an edge sticks to it */
 const SNAP_DISTANCE = 40;
 const POLL_MS = 33;
+/** Snapping, resizing and reshaping glide over this long instead of jumping */
+const MOVE_MS = 140;
+/** Fading in and out on hover */
+const FADE_MS = 150;
+const FRAME_MS = 16;
 const GESTURE_MS = 8;
 /** How long the cursor may be outside a grabbed window before it goes click-through again */
 const RELEASE_DELAY = 400;
@@ -56,6 +61,8 @@ let gesture: Gesture | null = null;
 let pollTimer: NodeJS.Timeout | undefined;
 let gestureTimer: NodeJS.Timeout | undefined;
 let saveTimer: NodeJS.Timeout | undefined;
+let moveTimer: NodeJS.Timeout | undefined;
+let fadeTimer: NodeJS.Timeout | undefined;
 let hoverOpacity = 0.2;
 let hideWhenDiscordFocused = true;
 let discordFocused = false;
@@ -142,16 +149,71 @@ function layoutFrom(b: Rectangle, size: number): Layout {
     };
 }
 
-function place() {
-    if (!alive(win)) return;
-    win.setBounds(boundsFor(layout, aspect));
+const easeOut = (t: number) => 1 - (1 - t) ** 3;
+
+/** Runs `step` with the eased progress every frame for `ms`; returns the timer */
+function tween(ms: number, step: (k: number) => void, done: () => void) {
+    const start = Date.now();
+    const timer = setInterval(safely(() => {
+        const t = Math.min(1, (Date.now() - start) / ms);
+        step(easeOut(t));
+        if (t === 1) {
+            clearInterval(timer);
+            done();
+        }
+    }), FRAME_MS);
+    return timer;
+}
+
+function stopMove() {
+    clearInterval(moveTimer);
+    moveTimer = undefined;
+}
+
+function placed() {
     // Re-applied so the whole new area takes clicks, not only what the window covered before
-    if (mode === "grab") win.setIgnoreMouseEvents(false);
+    if (alive(win) && mode === "grab") win.setIgnoreMouseEvents(false);
+}
+
+/** Puts the window where the layout says; `glide` animates it there from wherever it is now, picking up a running glide */
+function place(glide = false) {
+    if (!alive(win)) return;
+    stopMove();
+    const to = boundsFor(layout, aspect);
+    const from = win.getBounds();
+    if (!glide || !win.isVisible() || (from.x === to.x && from.y === to.y && from.width === to.width && from.height === to.height)) {
+        win.setBounds(to);
+        return placed();
+    }
+    const w = win;
+    const lerp = (a: number, b: number, k: number) => Math.round(a + (b - a) * k);
+    moveTimer = tween(MOVE_MS, k => {
+        if (!w.isDestroyed()) w.setBounds({
+            x: lerp(from.x, to.x, k),
+            y: lerp(from.y, to.y, k),
+            width: lerp(from.width, to.width, k),
+            height: lerp(from.height, to.height, k)
+        });
+    }, () => {
+        moveTimer = undefined;
+        placed();
+    });
+}
+
+function fadeTo(opacity: number) {
+    clearInterval(fadeTimer);
+    if (!alive(win)) return;
+    const w = win;
+    const from = w.getOpacity();
+    if (!w.isVisible() || Math.abs(from - opacity) < 0.01) return w.setOpacity(opacity);
+    fadeTimer = tween(FADE_MS, k => {
+        if (!w.isDestroyed()) w.setOpacity(from + (opacity - from) * k);
+    }, () => { });
 }
 
 function commit(l: Layout) {
     layout = l;
-    place();
+    place(true);
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => emit("onLayout", layout), SAVE_DELAY);
 }
@@ -163,7 +225,7 @@ function setMode(next: Mode) {
     grabEntered = alive(win) && contains(win.getBounds(), screen.getCursorScreenPoint());
     if (alive(win)) {
         win.setIgnoreMouseEvents(next !== "grab");
-        win.setOpacity(next === "hover" ? hoverOpacity : 1);
+        fadeTo(next === "hover" ? hoverOpacity : 1);
         if (next === "grab") {
             // After un-ignoring the mouse Electron drops clicks on this window until it is resized; a 1px nudge refreshes it
             const b = win.getBounds();
@@ -227,6 +289,8 @@ function gestureTick() {
 }
 
 function startGesture(g: Gesture) {
+    // The window follows the cursor directly; a glide still running would pull it away
+    stopMove();
     gesture = g;
     clearInterval(gestureTimer);
     gestureTimer = setInterval(safely(gestureTick), GESTURE_MS);
@@ -249,6 +313,8 @@ function onWindowCreated(_: unknown, w: BrowserWindow) {
         userHidden = false;
         editing = false;
         clearInterval(pollTimer);
+        clearInterval(fadeTimer);
+        stopMove();
         endGesture();
     });
     place();
@@ -295,14 +361,16 @@ export function dispose() {
     mainWindow = null;
     unregisterHotkeys();
     clearInterval(pollTimer);
+    clearInterval(fadeTimer);
     clearTimeout(saveTimer);
+    stopMove();
     endGesture();
 }
 
 export function setOptions(_: unknown, opts: { hoverOpacity?: number; hideWhenDiscordFocused?: boolean; }) {
     hoverOpacity = opts.hoverOpacity ?? hoverOpacity;
     hideWhenDiscordFocused = opts.hideWhenDiscordFocused ?? hideWhenDiscordFocused;
-    if (alive(win) && mode === "hover") win.setOpacity(hoverOpacity);
+    if (alive(win) && mode === "hover") fadeTo(hoverOpacity);
     updateVisibility();
 }
 
@@ -327,7 +395,7 @@ export function setShape(_: unknown, a: number, edit: boolean) {
     if (!(a > 0) || (Math.abs(a - aspect) < 0.001 && edit === editing)) return;
     aspect = a;
     editing = edit;
-    place();
+    place(true);
 }
 
 export function beginDrag() {

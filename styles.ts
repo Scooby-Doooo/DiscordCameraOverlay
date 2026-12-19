@@ -9,8 +9,8 @@ export const css = `
 html, body { margin: 0; background: #000; overflow: hidden; }
 
 .co-root { position: fixed; inset: 0; z-index: 2147483647; background: #000; user-select: none; overflow: hidden; }
-/* Sized and offset inline to show only the crop; the window has the crop's shape */
-.co-video { position: absolute; display: block; object-fit: fill; pointer-events: none; }
+/* Sized and offset inline to show only the crop. The window has the crop's shape; cover keeps the picture from stretching while it glides to a new one */
+.co-video { position: absolute; display: block; object-fit: cover; pointer-events: none; }
 /* Follow mode pans the picture smoothly instead of jumping */
 .co-follow .co-video { transition: left 1.2s ease-in-out, top 1.2s ease-in-out; }
 
