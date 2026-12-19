@@ -296,6 +296,11 @@ function startGesture(g: Gesture) {
     gestureTimer = setInterval(safely(gestureTick), GESTURE_MS);
 }
 
+/** Above every other window, full-screen games and the taskbar included; the default level sits behind the taskbar */
+function pin(w: BrowserWindow) {
+    w.setAlwaysOnTop(true, "screen-saver");
+}
+
 function onWindowCreated(_: unknown, w: BrowserWindow) {
     if (w.webContents.mainFrame.name !== WINDOW_KEY) return;
     win = w;
@@ -303,6 +308,11 @@ function onWindowCreated(_: unknown, w: BrowserWindow) {
     // Discord gives every popout a 320×180 minimum, which stretched portrait cameras to the full screen height
     w.setMinimumSize(0, 0);
     w.setSkipTaskbar(true);
+    pin(w);
+    // Discord applies its own saved always-on-top state to popouts after opening them, which would drop the window behind others
+    w.on("always-on-top-changed", (_e, onTop) => {
+        if (!onTop && !w.isDestroyed()) pin(w);
+    });
     w.setIgnoreMouseEvents(true);
     // Chromium can mark the window hidden while it's on screen (occlusion) and stop painting the video
     w.webContents.setBackgroundThrottling(false);
@@ -328,6 +338,7 @@ function updateVisibility() {
     const visible = !userHidden && !(hideWhenDiscordFocused && discordFocused);
     if (visible && !win.isVisible()) win.showInactive();
     else if (!visible && win.isVisible()) win.hide();
+    if (visible) pin(win);
 }
 
 function onMainFocus() {
