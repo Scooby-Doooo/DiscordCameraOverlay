@@ -216,10 +216,10 @@ export default definePlugin({
     },
 
     async start() {
-        const { hoverOpacity, hideWhenDiscordFocused, layout } = settings.store;
+        const { hoverOpacity, hideWhenDiscordFocused, hideFromScreenShare, layout } = settings.store;
         running = true;
         await Native.init();
-        await Native.setOptions({ hoverOpacity, hideWhenDiscordFocused });
+        await Native.setOptions({ hoverOpacity, hideWhenDiscordFocused, hideFromCapture: hideFromScreenShare });
         // Settings values are proxies, which IPC can't clone
         await Native.setLayout(layout && JSON.parse(JSON.stringify(layout)));
         await applyHotkeys();

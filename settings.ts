@@ -65,6 +65,12 @@ export const settings = definePluginSettings({
         default: true,
         onChange: (value: boolean) => Native.setOptions({ hideWhenDiscordFocused: value })
     },
+    hideFromScreenShare: {
+        type: OptionType.BOOLEAN,
+        description: "Hide the camera from screen shares and recordings (it stays visible on your own screen)",
+        default: false,
+        onChange: (value: boolean) => Native.setOptions({ hideFromCapture: value })
+    },
     speakingRing: {
         type: OptionType.BOOLEAN,
         description: "Light up the border while the other person is talking",

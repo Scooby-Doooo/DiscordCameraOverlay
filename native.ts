@@ -66,6 +66,7 @@ let fadeTimer: NodeJS.Timeout | undefined;
 let hoverOpacity = 0.2;
 let hideWhenDiscordFocused = true;
 let discordFocused = false;
+let hideFromCapture = false;
 /** What the page was last told about the window being on screen; null for a new window */
 let shown: boolean | null = null;
 /** Hidden with the button or hotkey; lasts until the camera goes away */
@@ -318,6 +319,8 @@ function onWindowCreated(_: unknown, w: BrowserWindow) {
         if (!onTop && !w.isDestroyed()) pin(w);
     });
     w.setIgnoreMouseEvents(true);
+    // Leaves the window out of screen shares and recordings
+    w.setContentProtection(hideFromCapture);
     // Chromium can mark the window hidden while it's on screen (occlusion) and stop painting the video
     w.webContents.setBackgroundThrottling(false);
     w.once("ready-to-show", updateVisibility);
@@ -403,9 +406,13 @@ export function dispose() {
     endGesture();
 }
 
-export function setOptions(_: unknown, opts: { hoverOpacity?: number; hideWhenDiscordFocused?: boolean; }) {
+export function setOptions(_: unknown, opts: { hoverOpacity?: number; hideWhenDiscordFocused?: boolean; hideFromCapture?: boolean; }) {
     hoverOpacity = opts.hoverOpacity ?? hoverOpacity;
     hideWhenDiscordFocused = opts.hideWhenDiscordFocused ?? hideWhenDiscordFocused;
+    if (opts.hideFromCapture != null) {
+        hideFromCapture = opts.hideFromCapture;
+        if (alive(win)) win.setContentProtection(hideFromCapture);
+    }
     if (alive(win) && mode === "hover") fadeTo(hoverOpacity);
     updateVisibility();
 }
