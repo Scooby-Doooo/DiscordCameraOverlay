@@ -46,7 +46,7 @@ export interface Layout {
 
 type Gesture =
     | { kind: "drag"; offset: Point; width: number; height: number; }
-    | { kind: "resize"; corner: Corner; fixed: Point; size: number; };
+    | { kind: "resize"; corner: Corner; fixed: Point; size: number; from: Point; offset: Point; area: Rectangle; };
 
 const DEFAULT_LAYOUT: Layout = { corner: "br", dx: MARGIN, dy: MARGIN, size: DEFAULT_SIZE };
 
@@ -274,10 +274,11 @@ function gestureTick() {
         win.setBounds({ x: c.x - offset.x, y: c.y - offset.y, width, height });
         return;
     }
-    const { corner, fixed } = gesture;
-    const wa = screen.getDisplayNearestPoint(fixed).workArea;
+    const { corner, fixed, from, offset, area: wa } = gesture;
+    // A click on the handle without moving isn't a resize
+    if (c.x === from.x && c.y === from.y) return;
     // The window grows until the dragged corner reaches the cursor on whichever axis is further
-    const wanted = Math.max(Math.abs(c.x - fixed.x), Math.abs(c.y - fixed.y) * aspect);
+    const wanted = Math.max(Math.abs(c.x + offset.x - fixed.x), Math.abs(c.y + offset.y - fixed.y) * aspect);
     gesture.size = clamp(wanted / Math.sqrt(aspect), MIN_SIZE, maxSize(wa, aspect));
     const { width, height } = dimensions(gesture.size, aspect, wa);
     win.setBounds({
@@ -424,7 +425,15 @@ export function beginResize(_: unknown, corner: Corner) {
         x: corner[1] === "l" ? b.x + b.width : b.x,
         y: corner[0] === "t" ? b.y + b.height : b.y
     };
-    startGesture({ kind: "resize", corner, fixed, size: layout.size });
+    const c = screen.getCursorScreenPoint();
+    // From the cursor to the dragged corner: the handle can be pressed anywhere, not just at its tip
+    const offset = {
+        x: (corner[1] === "l" ? b.x : b.x + b.width) - c.x,
+        y: (corner[0] === "t" ? b.y : b.y + b.height) - c.y
+    };
+    // Taken from the window: a corner docked to the screen's edge already counts as a point of the next display
+    const area = screen.getDisplayMatching(b).workArea;
+    startGesture({ kind: "resize", corner, fixed, size: layout.size, from: c, offset, area });
 }
 
 export function endGesture() {
