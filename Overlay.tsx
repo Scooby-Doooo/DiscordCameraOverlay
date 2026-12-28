@@ -62,6 +62,13 @@ export function setMode(next: Mode) {
     modeListeners.forEach(l => l());
 }
 
+/** Whether the window is on screen, also set by native.ts: the page itself always counts as visible */
+let shown = true;
+
+export function setShown(next: boolean) {
+    shown = next;
+}
+
 function useMode() {
     const [value, setValue] = useState(mode);
     useEffect(() => {
@@ -229,7 +236,7 @@ export function Overlay({ userId, streamId, guildId }: { userId: string; streamI
         };
         // Detection blocks the page for a few tens of milliseconds, so it waits until Discord is idle
         const run = () => {
-            if (idle != null) return;
+            if (idle != null || !shown) return;
             idle = requestIdleCallback(() => {
                 idle = undefined;
                 tick().catch(e => logger.error("Face detection failed", e));

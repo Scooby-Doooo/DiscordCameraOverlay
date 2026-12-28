@@ -66,6 +66,8 @@ let fadeTimer: NodeJS.Timeout | undefined;
 let hoverOpacity = 0.2;
 let hideWhenDiscordFocused = true;
 let discordFocused = false;
+/** What the page was last told about the window being on screen; null for a new window */
+let shown: boolean | null = null;
 /** Hidden with the button or hotkey; lasts until the camera goes away */
 let userHidden = false;
 /** Whether the cursor has been over the window since it was grabbed: a window grabbed by hotkey waits for it */
@@ -306,6 +308,7 @@ function onWindowCreated(_: unknown, w: BrowserWindow) {
     if (w.webContents.mainFrame.name !== WINDOW_KEY) return;
     win = w;
     mode = "idle";
+    shown = null;
     // Discord gives every popout a 320×180 minimum, which stretched portrait cameras to the full screen height
     w.setMinimumSize(0, 0);
     w.setSkipTaskbar(true);
@@ -340,6 +343,10 @@ function updateVisibility() {
     if (visible && !win.isVisible()) win.showInactive();
     else if (!visible && win.isVisible()) win.hide();
     if (visible) pin(win);
+    if (visible !== shown) {
+        shown = visible;
+        emit("onShown", visible);
+    }
 }
 
 /** A changed resolution, a moved taskbar or an unplugged monitor: docks the window to its corner again */

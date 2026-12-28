@@ -11,7 +11,7 @@ import { findStoreLazy } from "@webpack";
 import { ChannelStore, MediaEngineStore, PopoutActions, PopoutWindowStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, VoiceStateStore } from "@webpack/common";
 
 import type { Layout, Mode } from "./native";
-import { isGrabbed, Overlay, setMode } from "./Overlay";
+import { isGrabbed, Overlay, setMode, setShown } from "./Overlay";
 import { applyHotkeys, Native, settings } from "./settings";
 
 // Discord only opens popouts named DISCORD_*; native.ts recognises the window by this name
@@ -244,6 +244,10 @@ export default definePlugin({
         setMode(next);
         // Whoever took over the conversation meanwhile
         if (running && next !== "grab") update();
+    },
+
+    onShown(shown: boolean) {
+        setShown(shown);
     },
 
     onLayout(layout: Layout) {
