@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
+import { debounce } from "@shared/debounce";
 import { OptionType, PluginNative } from "@utils/types";
 import { showToast } from "@webpack/common";
 
@@ -25,6 +27,25 @@ export const FULL_FRAME: Crop = { x: 0, y: 0, w: 1, h: 1 };
 export async function applyHotkeys() {
     const failed = await Native.setHotkeys(settings.store.toggleHotkey, settings.store.editHotkey);
     if (failed.length) showToast({ text: `CameraOverlay: couldn't register ${failed.join(", ")}`, variant: "critical" });
+}
+
+/** The settings page reports every pause in typing, so this waits for the whole shortcut; it also reports changes to a disabled plugin */
+const onHotkeyChange = debounce(() => {
+    if (isPluginEnabled("CameraOverlay")) applyHotkeys();
+}, 1000);
+
+const MODIFIER = /^(Command|Cmd|Control|Ctrl|CommandOrControl|CmdOrCtrl|Alt|Option|AltGr|Shift|Super|Meta)$/i;
+const FUNCTION_KEY = /^F([1-9]|1\d|2[0-4])$/i;
+
+/** A plain key would be taken away from every other app, so it needs a modifier; function keys work alone */
+function isValidHotkey(value: string) {
+    if (!value) return true;
+    const parts = value.split("+");
+    const key = parts.pop()!;
+    if (!key || MODIFIER.test(key)) return "Add a key at the end, e.g. CommandOrControl+Alt+Shift+C";
+    if (!parts.every(p => MODIFIER.test(p))) return "Only modifiers can come before the last key";
+    if (!parts.some(p => !/^Shift$/i.test(p)) && !FUNCTION_KEY.test(key)) return "Add Control, Alt or Super, or use a function key";
+    return true;
 }
 
 const hotkeyHint = "Electron accelerator, e.g. CommandOrControl+Alt+Shift+C. Leave empty to turn it off.";
@@ -71,14 +92,16 @@ export const settings = definePluginSettings({
         type: OptionType.STRING,
         description: `Global shortcut to hide / show the camera. ${hotkeyHint}`,
         default: "CommandOrControl+Alt+Shift+C",
-        onChange: applyHotkeys
+        isValid: isValidHotkey,
+        onChange: onHotkeyChange
     },
     // Keeps its old name so a shortcut set before stays
     editHotkey: {
         type: OptionType.STRING,
         description: `Global shortcut to grab the camera window to move or resize it, wherever the cursor is. ${hotkeyHint}`,
         default: "CommandOrControl+Alt+Shift+E",
-        onChange: applyHotkeys
+        isValid: isValidHotkey,
+        onChange: onHotkeyChange
     },
     // Same name and format as before the rewrite, so crops made then still apply
     crops: {
