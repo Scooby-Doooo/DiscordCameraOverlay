@@ -1,4 +1,4 @@
-# Builds the latest Equicord with CameraOverlay built in and publishes it as the "latest" release.
+# Builds the latest Equicord with CameraOverlay built in and publishes it as the latest release.
 # Installs made by installer/install.ps1 auto-update from this release.
 name: Build
 
@@ -41,7 +41,7 @@ jobs:
                   # The updater compares the last word of the release name with the hash built into the asar
                   hash="$(git rev-parse --short=12 HEAD)-$(git -C src/userplugins/cameraOverlay.desktop rev-parse --short=12 HEAD)"
                   echo "hash=$hash" >> "$GITHUB_OUTPUT"
-                  current=$(gh release view latest --repo "$GITHUB_REPOSITORY" --json name --jq .name 2>/dev/null || true)
+                  current=$(gh release view --repo "$GITHUB_REPOSITORY" --json name --jq .name 2>/dev/null || true)
                   if [ "${current##* }" = "$hash" ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
 
             - name: Prepare sources
@@ -82,7 +82,12 @@ jobs:
                   cp dist/desktop.asar release/
                   sed "s|__REPO__|$GITHUB_REPOSITORY|" src/userplugins/cameraOverlay.desktop/installer/install.ps1 > release/install.ps1
 
-                  gh release delete latest --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
-                  gh release create latest --repo "$GITHUB_REPOSITORY" --title "CameraOverlay ${{ steps.version.outputs.hash }}" \
+                  # A tag of its own, so the previous release stays up until this one is published with all its files
+                  tag="build-${{ steps.version.outputs.hash }}"
+                  gh release create "$tag" --repo "$GITHUB_REPOSITORY" --latest --title "CameraOverlay ${{ steps.version.outputs.hash }}" \
                       --notes "Equicord with CameraOverlay. Install: \`irm https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.ps1 | iex\`" \
                       release/desktop.asar release/install.ps1
+
+                  gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' | while read -r old; do
+                      if [ "$old" != "$tag" ]; then gh release delete "$old" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes; fi
+                  done
