@@ -36,6 +36,7 @@ let current: Target | null = null;
 let pending: { userId: string; since: number; } | null = null;
 let pendingTimer: ReturnType<typeof setTimeout> | undefined;
 let lastOpen = 0;
+let reopenTimer: ReturnType<typeof setTimeout> | undefined;
 const targetListeners = new Set<() => void>();
 
 /** Discord's WindowVisibilityVideoManager, which stops incoming video 30s after all its windows are hidden */
@@ -109,7 +110,12 @@ function refreshVideoManager() {
 }
 
 function openWindow() {
-    if (Date.now() - lastOpen < REOPEN_DELAY) return;
+    const wait = lastOpen + REOPEN_DELAY - Date.now();
+    clearTimeout(reopenTimer);
+    if (wait > 0) {
+        reopenTimer = setTimeout(update, wait);
+        return;
+    }
     lastOpen = Date.now();
     setMode("idle");
     // focusable isn't in Discord's typings, but its main process passes it on to the window
@@ -196,6 +202,7 @@ export default definePlugin({
     stop() {
         for (const store of watchedStores()) store.removeChangeListener(update);
         clearTimeout(pendingTimer);
+        clearTimeout(reopenTimer);
         current = null;
         pending = null;
         lastOpen = 0;
