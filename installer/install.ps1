@@ -14,6 +14,16 @@
         Select-Object -First 1
     if (-not $app) { throw "Discord is not installed in $discordDir" }
 
+    $resources = Join-Path $app.FullName "resources"
+    $asar = Join-Path $resources "app.asar"
+    # The official Vencord and Equicord installers patch with a tiny app.asar file, this one with a folder.
+    # Checked before anything is touched, so a refusal leaves Discord running as it was
+    $replaceLoader = $false
+    if ((Test-Path $asar -PathType Leaf) -and (Test-Path "$resources\_app.asar")) {
+        $replaceLoader = (Get-Item $asar).Length -lt 4KB -and [IO.File]::ReadAllText($asar).Contains("require(")
+        if (-not $replaceLoader) { throw "Both app.asar and _app.asar exist in $resources, not touching anything." }
+    }
+
     Write-Host "Downloading Equicord with CameraOverlay..."
     New-Item -ItemType Directory -Force "$dataDir\settings" | Out-Null
     # Not %TEMP%: with a non-Latin user name it can be an 8.3 path (C:\Users\5B3B~1\...) that Move-Item fails to resolve
@@ -46,11 +56,10 @@
     # WriteAllText: no BOM, which Node's JSON.parse rejects
     [IO.File]::WriteAllText($settingsFile, (ConvertTo-Json -InputObject $settings -Depth 100))
 
-    $resources = Join-Path $app.FullName "resources"
-    $asar = Join-Path $resources "app.asar"
     # An unpatched install has app.asar as a file; keep it as _app.asar, which Equicord loads Discord from
-    if (Test-Path $asar -PathType Leaf) {
-        if (Test-Path "$resources\_app.asar") { throw "Both app.asar and _app.asar exist in $resources, not touching anything." }
+    if ($replaceLoader) {
+        Remove-Item $asar
+    } elseif (Test-Path $asar -PathType Leaf) {
         Rename-Item $asar "_app.asar"
     }
     New-Item -ItemType Directory -Force $asar | Out-Null
