@@ -97,12 +97,13 @@ const icons = {
     apply: () => <path d="M5 12l5 5L20 7" />,
     full: () => <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
     cancel: () => <path d="M6 6l12 12M18 6 6 18" />,
+    pin: () => <path d="M9 3h6l-1 7 3 3v2H7v-2l3-3-1-7ZM12 15v6" />,
     hide: () => <path d="M3 3l18 18M10.6 6.1A9.9 9.9 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-2.4 3M6.6 6.6C4.2 8.2 3 12 3 12s4 6 9 6a9 9 0 0 0 4.4-1.1" />
 };
 
-function Button({ label, off, onClick, children }: { label: string; off?: boolean; onClick(): void; children: React.ReactNode; }) {
+function Button({ label, off, on, onClick, children }: { label: string; off?: boolean; on?: boolean; onClick(): void; children: React.ReactNode; }) {
     return (
-        <button className={classes("co-btn", off && "off")} title={label} aria-label={label} onClick={onClick}>
+        <button className={classes("co-btn", off && "off", on && "on")} title={label} aria-label={label} onClick={onClick}>
             <Icon>{children}</Icon>
         </button>
     );
@@ -137,7 +138,18 @@ function SelfView({ streamId, big, interactive, onToggle }: { streamId: string; 
     );
 }
 
-export function Overlay({ userId, streamId, guildId }: { userId: string; streamId: string; guildId: string | null; }) {
+export interface OverlayProps {
+    userId: string;
+    streamId: string;
+    /** The server the call is in, null for DMs and groups: Discord keeps video streams per server */
+    guildId: string | null;
+    pinned: boolean;
+    /** Whether there are other cameras to switch to */
+    others: boolean;
+    onPin(userId: string | null): void;
+}
+
+export function Overlay({ userId, streamId, guildId, pinned, others, onPin }: OverlayProps) {
     const currentMode = useMode();
     const grab = currentMode === "grab";
     const { speakingRing, crops, showSelf, followFace, followInterval } =
@@ -409,7 +421,7 @@ export function Overlay({ userId, streamId, guildId }: { userId: string; streamI
                 <div key={c} className={`co-handle ${c}`} onPointerDown={e => begin(e, () => Native.beginResize(c))} />
             ))}
             {grab && (
-                <div className="co-bar" onPointerDown={e => e.stopPropagation()}>
+                <div className={classes("co-bar", !draft && (others || pinned) && "co-bar-5")} onPointerDown={e => e.stopPropagation()}>
                     {draft ? <>
                         <Button label="Apply crop" onClick={() => applyCrop(draft)}>{icons.apply()}</Button>
                         <Button label="Show the whole frame" onClick={() => setDraft(FULL_FRAME)}>{icons.full()}</Button>
@@ -422,6 +434,11 @@ export function Overlay({ userId, streamId, guildId }: { userId: string; streamI
                             {icons.camera()}{!cameraOn && slash()}
                         </Button>
                         <Button label="Crop" onClick={() => setDraft({ ...region })}>{icons.crop()}</Button>
+                        {(others || pinned) && (
+                            <Button label={pinned ? "Unpin: follow whoever speaks" : "Pin: stay on this person"} on={pinned} onClick={() => onPin(pinned ? null : userId)}>
+                                {icons.pin()}
+                            </Button>
+                        )}
                         <Button label="Hide until the next call (the hide shortcut brings it back)" onClick={() => Native.setHidden(true)}>
                             {icons.hide()}
                         </Button>

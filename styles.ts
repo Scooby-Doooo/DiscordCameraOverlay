@@ -68,8 +68,10 @@ html, body { margin: 0; background: #000; overflow: hidden; }
     width: clamp(12px, (100vw - 70px) / 4, 28px); aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%;
     display: grid; place-items: center; color: #fff; background: transparent; cursor: pointer;
 }
+.co-bar-5 .co-btn { width: clamp(10px, (100vw - 74px) / 5, 28px); }
 .co-btn:hover { background: rgba(255, 255, 255, .16); }
 .co-btn.off { color: #f23f43; }
+.co-btn.on { color: #23a55a; }
 .co-btn svg { width: 58%; height: 58%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .co-crop {

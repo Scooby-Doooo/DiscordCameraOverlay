@@ -4,11 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { findStoreLazy } from "@webpack";
-import { ChannelStore, MediaEngineStore, PopoutActions, PopoutWindowStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, VoiceStateStore } from "@webpack/common";
+import { ChannelStore, MediaEngineStore, Menu, PopoutActions, PopoutWindowStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, VoiceStateStore } from "@webpack/common";
 
 import type { Layout, Mode } from "./native";
 import { isGrabbed, Overlay, setMode, setShown } from "./Overlay";
@@ -30,6 +31,8 @@ interface Target {
     userId: string;
     streamId: string;
     guildId: string | null;
+    pinned: boolean;
+    others: boolean;
 }
 
 /** Between start and stop: the patches stay in place after the plugin is turned off */
@@ -40,6 +43,8 @@ let pending: { userId: string; since: number; } | null = null;
 let pendingTimer: ReturnType<typeof setTimeout> | undefined;
 let lastOpen = 0;
 let reopenTimer: ReturnType<typeof setTimeout> | undefined;
+/** Who to stay on whoever speaks, and the call it was chosen in */
+let pin: { userId: string; channelId: string; } | null = null;
 const targetListeners = new Set<() => void>();
 
 /** Discord's WindowVisibilityVideoManager, which stops incoming video 30s after all its windows are hidden */
@@ -58,17 +63,24 @@ function getCameras() {
     return { channelId, guildId, userIds };
 }
 
-/** Whose camera to show: whoever with a camera spoke last, staying on them through short remarks of others */
+/** Whose camera to show: the pinned person, or whoever with a camera spoke last, staying on them through short remarks of others */
 function pickTarget(): Target | null {
     const cameras = getCameras();
+    if (pin && pin.channelId !== cameras?.channelId) pin = null;
     if (!cameras?.userIds.length) return null;
     const { guildId, userIds: withVideo } = cameras;
 
     const target = (userId: string): Target => ({
         userId,
         streamId: VideoStreamStore.getStreamId(userId, guildId),
-        guildId
+        guildId,
+        pinned: userId === pin?.userId,
+        others: withVideo.length > 1
     });
+    if (pin && withVideo.includes(pin.userId)) {
+        pending = null;
+        return target(pin.userId);
+    }
     const speaker = withVideo.find(id => SpeakingStore.isSpeaking(id));
 
     if (!current || !withVideo.includes(current.userId)) {
@@ -104,7 +116,7 @@ function OverlayRoot() {
         onTarget();
         return () => void targetListeners.delete(onTarget);
     }, []);
-    return target && <Overlay key={target.userId} {...target} />;
+    return target && <Overlay key={target.userId} {...target} onPin={setPin} />;
 }
 
 /**
@@ -162,7 +174,10 @@ function closeWindow() {
 
 function update() {
     const next = pickTarget();
-    if (next?.userId !== current?.userId || next?.streamId !== current?.streamId) {
+    const changed = !next || !current
+        ? next !== current
+        : (Object.keys(next) as (keyof Target)[]).some(k => next[k] !== current![k]);
+    if (changed) {
         current = next;
         targetListeners.forEach(l => l());
     }
@@ -170,6 +185,27 @@ function update() {
     if (next && !open) openWindow();
     else if (!next && open) closeWindow();
 }
+
+function setPin(userId: string | null) {
+    const channelId = SelectedChannelStore.getVoiceChannelId();
+    pin = userId && channelId ? { userId, channelId } : null;
+    update();
+}
+
+const userContextMenu: NavContextMenuPatchCallback = (children, { user }: { user?: { id: string; }; }) => {
+    if (!user || !getCameras()?.userIds.includes(user.id)) return;
+    const pinned = pin?.userId === user.id;
+    children.push(
+        <Menu.MenuGroup>
+            <Menu.MenuCheckboxItem
+                id="camera-overlay-pin"
+                label="Pin in Camera Overlay"
+                checked={pinned}
+                action={() => setPin(pinned ? null : user.id)}
+            />
+        </Menu.MenuGroup>
+    );
+};
 
 // A function: the common stores are only assigned once Discord's webpack has loaded
 const watchedStores = () => [VoiceStateStore, SelectedChannelStore, VideoStreamStore, SpeakingStore, MediaEngineStore];
@@ -205,6 +241,10 @@ export default definePlugin({
         }
     ],
 
+    contextMenus: {
+        "user-context": userContextMenu
+    },
+
     isRunning: () => running,
 
     setVideoManager(manager: { update(): void; }) {
@@ -233,6 +273,7 @@ export default definePlugin({
         clearTimeout(pendingTimer);
         clearTimeout(reopenTimer);
         current = null;
+        pin = null;
         pending = null;
         lastOpen = 0;
         closeWindow();
