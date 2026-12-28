@@ -128,7 +128,7 @@ function SelfView({ streamId, big, interactive, onToggle }: { streamId: string; 
     );
 }
 
-export function Overlay({ userId, streamId }: { userId: string; streamId: string; }) {
+export function Overlay({ userId, streamId, guildId }: { userId: string; streamId: string; guildId: string | null; }) {
     const currentMode = useMode();
     const grab = currentMode === "grab";
     const { speakingRing, crops, showSelf, followFace, followInterval } =
@@ -143,8 +143,8 @@ export function Overlay({ userId, streamId }: { userId: string; streamId: string
     const muted = useStateFromStores([MediaEngineStore], () => MediaEngineStore.isSelfMute());
     const cameraOn = useStateFromStores([MediaEngineStore], () => MediaEngineStore.isVideoEnabled());
     const selfStreamId: string | undefined = useStateFromStores([VideoStreamStore],
-        () => showSelf && cameraOn ? VideoStreamStore.getStreamId(UserStore.getCurrentUser().id) : undefined,
-        [showSelf, cameraOn]);
+        () => showSelf && cameraOn ? VideoStreamStore.getStreamId(UserStore.getCurrentUser().id, guildId) : undefined,
+        [showSelf, cameraOn, guildId]);
     const [selfBig, setSelfBig] = useState(false);
     // Turning the camera back on starts with the small preview again
     useEffect(() => {

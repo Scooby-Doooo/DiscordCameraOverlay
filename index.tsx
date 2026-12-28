@@ -8,7 +8,7 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { findStoreLazy } from "@webpack";
-import { PopoutActions, PopoutWindowStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, VoiceStateStore } from "@webpack/common";
+import { ChannelStore, MediaEngineStore, PopoutActions, PopoutWindowStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, VoiceStateStore } from "@webpack/common";
 
 import type { Layout, Mode } from "./native";
 import { Overlay, setMode } from "./Overlay";
@@ -29,6 +29,7 @@ const REOPEN_DELAY = 3000;
 interface Target {
     userId: string;
     streamId: string;
+    guildId: string | null;
 }
 
 let current: Target | null = null;
@@ -42,17 +43,30 @@ const targetListeners = new Set<() => void>();
 /** Discord's WindowVisibilityVideoManager, which stops incoming video 30s after all its windows are hidden */
 let videoManager: { update(): void; } | null = null;
 
-/** Whose camera to show: whoever with a camera spoke last, staying on them through short remarks of others */
-function pickTarget(): Target | null {
+/** People in the current call with a camera that can be shown */
+function getCameras() {
     const channelId = SelectedChannelStore.getVoiceChannelId();
     if (!channelId) return null;
+    // Discord keeps video streams per server; calls outside of servers go under null
+    const guildId = ChannelStore.getChannel(channelId)?.guild_id || null;
     const me = UserStore.getCurrentUser()?.id;
-    const withVideo = Object.values(VoiceStateStore.getVoiceStatesForChannel(channelId))
-        .filter(s => s.userId !== me && s.selfVideo && VideoStreamStore.getStreamId(s.userId))
+    const userIds = Object.values(VoiceStateStore.getVoiceStatesForChannel(channelId))
+        .filter(s => s.userId !== me && s.selfVideo && !MediaEngineStore.isLocalVideoDisabled(s.userId) && VideoStreamStore.getStreamId(s.userId, guildId))
         .map(s => s.userId);
-    if (!withVideo.length) return null;
+    return { channelId, guildId, userIds };
+}
 
-    const target = (userId: string): Target => ({ userId, streamId: VideoStreamStore.getStreamId(userId) });
+/** Whose camera to show: whoever with a camera spoke last, staying on them through short remarks of others */
+function pickTarget(): Target | null {
+    const cameras = getCameras();
+    if (!cameras?.userIds.length) return null;
+    const { guildId, userIds: withVideo } = cameras;
+
+    const target = (userId: string): Target => ({
+        userId,
+        streamId: VideoStreamStore.getStreamId(userId, guildId),
+        guildId
+    });
     const speaker = withVideo.find(id => SpeakingStore.isSpeaking(id));
 
     if (!current || !withVideo.includes(current.userId)) {
@@ -87,7 +101,7 @@ function OverlayRoot() {
         onTarget();
         return () => void targetListeners.delete(onTarget);
     }, []);
-    return target && <Overlay key={target.userId} userId={target.userId} streamId={target.streamId} />;
+    return target && <Overlay key={target.userId} {...target} />;
 }
 
 /**
@@ -155,7 +169,7 @@ function update() {
 }
 
 // A function: the common stores are only assigned once Discord's webpack has loaded
-const watchedStores = () => [VoiceStateStore, SelectedChannelStore, VideoStreamStore, SpeakingStore];
+const watchedStores = () => [VoiceStateStore, SelectedChannelStore, VideoStreamStore, SpeakingStore, MediaEngineStore];
 
 export default definePlugin({
     name: "CameraOverlay",
