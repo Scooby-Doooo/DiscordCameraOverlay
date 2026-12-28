@@ -424,7 +424,8 @@ export function setShape(_: unknown, a: number, edit: boolean) {
     if (!(a > 0) || (Math.abs(a - aspect) < 0.001 && edit === editing)) return;
     aspect = a;
     editing = edit;
-    place(true);
+    // A glide would fight the gesture; its end places the window in the new shape
+    if (!gesture) place(true);
 }
 
 export function beginDrag() {

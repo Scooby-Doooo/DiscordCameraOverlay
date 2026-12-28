@@ -11,7 +11,7 @@ import { findStoreLazy } from "@webpack";
 import { ChannelStore, MediaEngineStore, PopoutActions, PopoutWindowStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, VoiceStateStore } from "@webpack/common";
 
 import type { Layout, Mode } from "./native";
-import { Overlay, setMode } from "./Overlay";
+import { isGrabbed, Overlay, setMode } from "./Overlay";
 import { applyHotkeys, Native, settings } from "./settings";
 
 // Discord only opens popouts named DISCORD_*; native.ts recognises the window by this name
@@ -75,7 +75,8 @@ function pickTarget(): Target | null {
         pending = null;
         return target(speaker ?? withVideo[0]);
     }
-    if (SpeakingStore.isSpeaking(current.userId)) {
+    // Not while the window is being moved, resized or cropped
+    if (isGrabbed() || SpeakingStore.isSpeaking(current.userId)) {
         pending = null;
         return target(current.userId);
     }
@@ -241,6 +242,8 @@ export default definePlugin({
     // Called from native.ts
     onMode(next: Mode) {
         setMode(next);
+        // Whoever took over the conversation meanwhile
+        if (running && next !== "grab") update();
     },
 
     onLayout(layout: Layout) {

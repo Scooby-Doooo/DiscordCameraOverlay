@@ -55,6 +55,8 @@ function adjustCrop(c: Crop, handle: string, dx: number, dy: number): Crop {
 let mode: Mode = "idle";
 const modeListeners = new Set<() => void>();
 
+export const isGrabbed = () => mode === "grab";
+
 export function setMode(next: Mode) {
     mode = next;
     modeListeners.forEach(l => l());
@@ -307,6 +309,11 @@ export function Overlay({ userId, streamId, guildId }: { userId: string; streamI
         setMoving(false);
         Native.endGesture();
     }
+
+    // Removed mid-drag, when their camera goes off: no pointer event will come to end the gesture
+    useEffect(() => () => {
+        if (gesture.current) Native.endGesture();
+    }, []);
 
     function onWheel(e: React.WheelEvent) {
         if (!grab || cropping || gesture.current) return;
