@@ -32,6 +32,8 @@ interface Target {
     guildId: string | null;
 }
 
+/** Between start and stop: the patches stay in place after the plugin is turned off */
+let running = false;
 let current: Target | null = null;
 /** Who started talking while the shown person was silent, and when */
 let pending: { userId: string; since: number; } | null = null;
@@ -191,8 +193,18 @@ export default definePlugin({
                     replace: "$&$self.keepsVideo()||"
                 }
             ]
+        },
+        {
+            // Discord turns off a camera that comes on while a game is running and its own window is hidden
+            find: "handleManualLocalVideoToggle(",
+            replacement: {
+                match: /handleIncomingVideo\(\i\)\{/,
+                replace: "$&if($self.isRunning())return;"
+            }
         }
     ],
+
+    isRunning: () => running,
 
     setVideoManager(manager: { update(): void; }) {
         videoManager = manager;
@@ -204,6 +216,7 @@ export default definePlugin({
 
     async start() {
         const { hoverOpacity, hideWhenDiscordFocused, layout } = settings.store;
+        running = true;
         await Native.init();
         await Native.setOptions({ hoverOpacity, hideWhenDiscordFocused });
         // Settings values are proxies, which IPC can't clone
@@ -215,6 +228,7 @@ export default definePlugin({
 
     stop() {
         for (const store of watchedStores()) store.removeChangeListener(update);
+        running = false;
         clearTimeout(pendingTimer);
         clearTimeout(reopenTimer);
         current = null;
