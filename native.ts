@@ -342,6 +342,12 @@ function updateVisibility() {
     if (visible) pin(win);
 }
 
+/** A changed resolution, a moved taskbar or an unplugged monitor: docks the window to its corner again */
+const onDisplaysChanged = safely(() => {
+    // The end of a gesture places the window anyway
+    if (!gesture) place();
+});
+
 function onMainFocus() {
     discordFocused = true;
     updateVisibility();
@@ -364,6 +370,16 @@ export function init(e: IpcMainInvokeEvent) {
     }
     app.removeListener("browser-window-created", onWindowCreated);
     app.on("browser-window-created", onWindowCreated);
+    unwatchDisplays();
+    screen.on("display-metrics-changed", onDisplaysChanged);
+    screen.on("display-added", onDisplaysChanged);
+    screen.on("display-removed", onDisplaysChanged);
+}
+
+function unwatchDisplays() {
+    screen.removeListener("display-metrics-changed", onDisplaysChanged);
+    screen.removeListener("display-added", onDisplaysChanged);
+    screen.removeListener("display-removed", onDisplaysChanged);
 }
 
 export function dispose() {
@@ -371,6 +387,7 @@ export function dispose() {
     mainWindow?.removeListener("focus", onMainFocus);
     mainWindow?.removeListener("blur", onMainBlur);
     mainWindow = null;
+    unwatchDisplays();
     unregisterHotkeys();
     clearInterval(pollTimer);
     clearInterval(fadeTimer);
